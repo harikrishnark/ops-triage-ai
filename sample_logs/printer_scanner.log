@@ -1,0 +1,2 @@
+2026-12-20 09:11:45 ERROR [zebra-spooler] cupsd: Unable to communicate with thermal printer at 172.16.40.22:9100 (printer offline)
+2026-12-20 09:11:46 WARN  [dock-scanner-04] USB disconnect, device descriptor read/64, error -71 on barcode scanner

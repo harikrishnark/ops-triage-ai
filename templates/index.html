@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpsTriage — AI Incident, Log Triage &amp; Endpoint Diagnostics</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --p1: #ef4444;
+      --p2: #f59e0b;
+      --p3: #3b82f6;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5; padding: 24px;
+    }
+    .container { max-width: 1180px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 2px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      background: var(--accent); color: #0f172a; border: none; padding: 9px 14px; border-radius: 8px;
+      font-weight: 600; cursor: pointer; text-decoration: none; font-size: 0.88rem;
+    }
+    .btn.secondary { background: #334155; color: var(--text); }
+    .btn.small { padding: 5px 10px; font-size: 0.8rem; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .grid-2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; margin-bottom: 22px; }
+    @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+    }
+    .kpi-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.8rem; font-weight: 700; margin-top: 4px; }
+    textarea, select, input {
+      width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86rem;
+    }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin: 10px 0 4px; }
+    .presets { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+    }
+    .P1 { background: rgba(239,68,68,.2); color: #fca5a5; border: 1px solid var(--p1); }
+    .P2 { background: rgba(245,158,11,.2); color: #fcd34d; border: 1px solid var(--p2); }
+    .P3, .P4 { background: rgba(59,130,246,.2); color: #93c5fd; border: 1px solid var(--p3); }
+    .status-healthy, .status-resolved { color: var(--ok); font-weight: 600; }
+    .status-warning, .status-open { color: #fcd34d; font-weight: 600; }
+    .status-in_progress { color: var(--accent); font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    pre {
+      background: #0b1120; border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+      overflow-x: auto; font-size: 0.8rem; white-space: pre-wrap;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>OpsTriage Console</h1>
+        <div class="subtitle">GDPR-Redacted Log Triage, SQL Ticket Tracking &amp; Live Endpoint Diagnostics</div>
+      </div>
+      <div class="actions">
+        <button class="btn secondary" onclick="runDiagnostics()">Run Local Diagnostics</button>
+        <a class="btn" href="/api/export/tickets.csv">Export Tickets CSV</a>
+      </div>
+    </header>
+
+    <section class="grid-4">
+      <div class="card"><div class="kpi-label">Open / Active Tickets</div><div class="kpi-val" id="kpi-open">{{ metrics.open_tickets }}</div></div>
+      <div class="card"><div class="kpi-label">Critical (P1) Open</div><div class="kpi-val" id="kpi-p1">{{ metrics.critical_open }}</div></div>
+      <div class="card"><div class="kpi-label">Managed Endpoints</div><div class="kpi-val" id="kpi-assets">{{ metrics.asset_count }}</div></div>
+      <div class="card"><div class="kpi-label">GDPR PII Items Masked</div><div class="kpi-val" id="kpi-pii">{{ metrics.pii_masked_total }}</div></div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <h2 style="margin-top:0;font-size:1.1rem;">Analyze Incident Log (Auto-Mask PII + Classify + RCA)</h2>
+        <div class="presets">
+          <button type="button" class="btn secondary small" onclick="loadSample('db')">Sample: DB Outage</button>
+          <button type="button" class="btn secondary small" onclick="loadSample('dns')">Sample: VPN / DNS Drop</button>
+          <button type="button" class="btn secondary small" onclick="loadSample('printer')">Sample: Printer / Scanner</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label for="source-name">Log Source</label>
+            <input id="source-name" value="erp-worker.log">
+          </div>
+          <div>
+            <label for="asset-id">Affected Asset (Optional)</label>
+            <select id="asset-id">
+              <option value="">-- Unassigned --</option>
+              {% for asset in assets %}
+              <option value="{{ asset.asset_id }}">{{ asset.asset_id }} ({{ asset.hostname }})</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <label for="raw-log">Paste Raw Error Log</label>
+        <textarea id="raw-log" rows="6" placeholder="Paste raw syslog, app traceback, or user error output..."></textarea>
+        <div style="margin-top:12px;">
+          <button class="btn" onclick="submitTriage()">Mask PII &amp; Triage Incident</button>
+        </div>
+        <div id="triage-output" class="hidden" style="margin-top:14px;">
+          <div style="font-size:0.88rem;margin-bottom:6px;" id="triage-meta"></div>
+          <pre id="triage-rca"></pre>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0;font-size:1.1rem;">Live Endpoint Health Probe</h2>
+        <p style="color:var(--muted);font-size:0.85rem;margin-top:0;">
+          Inspects OS platform, CPU cores, load average, disk utilization, and DNS resolution, then updates the SQLite asset inventory.
+        </p>
+        <pre id="diag-box">Click "Run Local Diagnostics" above to inspect this machine.</pre>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom:22px;">
+      <h2 style="margin-top:0;font-size:1.1rem;">Incident Ticket Queue (SQLite)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th><th>Severity</th><th>Title &amp; Category</th><th>Asset</th><th>Status</th><th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in tickets %}
+          <tr>
+            <td>#{{ t.ticket_id }}</td>
+            <td><span class="badge {{ t.severity }}">{{ t.severity }}</span></td>
+            <td>
+              <strong>{{ t.title }}</strong><br>
+              <span style="color:var(--muted);font-size:0.8rem;">{{ t.category }} — {{ t.summary }}</span>
+            </td>
+            <td>{{ t.hostname }}</td>
+            <td class="status-{{ t.status }}">{{ t.status }}</td>
+            <td>
+              {% if t.status != 'resolved' %}
+              <button class="btn secondary small" onclick="resolveTicket({{ t.ticket_id }})">Mark Resolved</button>
+              {% else %}
+              <span style="color:var(--muted);font-size:0.8rem;">Done</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2 style="margin-top:0;font-size:1.1rem;">Endpoint Asset Inventory</h2>
+      <table>
+        <thead>
+          <tr><th>Asset ID</th><th>Hostname</th><th>OS Platform</th><th>Owner / Dept</th><th>Status</th></tr>
+        </thead>
+        <tbody id="asset-rows">
+          {% for a in assets %}
+          <tr>
+            <td>{{ a.asset_id }}</td><td>{{ a.hostname }}</td><td>{{ a.os_platform }}</td>
+            <td>{{ a.assigned_user }} ({{ a.department }})</td><td class="status-{{ a.status }}">{{ a.status }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+    const SAMPLES = {
+      db: '2026-12-20 08:14:02 ERROR [erp-worker-3] psycopg2.OperationalError: FATAL: too many clients already\n2026-12-20 08:14:02 WARN user=markus.schneider@example-corp.de ip=192.168.14.88 Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.demo\n2026-12-20 08:14:03 ERROR connection refused on db-prod.internal:5432 (api_key=sk_demo_99887766)',
+      dns: '2026-12-20 09:02:11 WARN [vpn-client] Tunnel utun4 disconnected host=10.24.8.15 phone=+49 176 84797776\n2026-12-20 09:02:14 ERROR Temporary failure in name resolution for intranet.office.local (SERVFAIL)',
+      printer: '2026-12-20 09:11:45 ERROR [zebra-spooler] cupsd: Unable to communicate with thermal printer 172.16.40.22:9100 (printer offline)\n2026-12-20 09:11:46 WARN USB disconnect on barcode scanner'
+    };
+
+    function loadSample(key) {
+      document.getElementById('raw-log').value = SAMPLES[key];
+      document.getElementById('source-name').value = key + '-sample.log';
+    }
+
+    async function submitTriage() {
+      const raw_log = document.getElementById('raw-log').value;
+      const source_name = document.getElementById('source-name').value;
+      const asset_id = document.getElementById('asset-id').value;
+      const res = await fetch('/api/triage', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({raw_log, source_name, asset_id})
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.error || 'Triage failed'); return; }
+      document.getElementById('triage-output').classList.remove('hidden');
+      document.getElementById('triage-meta').innerHTML =
+        `Created Ticket <strong>#${data.ticket_id}</strong> (${data.severity} / ${data.category}) — Masked <strong>${data.pii_items_masked}</strong> PII item(s).`;
+      document.getElementById('triage-rca').textContent = data.rca_markdown;
+      setTimeout(() => location.reload(), 1400);
+    }
+
+    async function resolveTicket(id) {
+      await fetch(`/api/tickets/${id}`, {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({status: 'resolved'})
+      });
+      location.reload();
+    }
+
+    async function runDiagnostics() {
+      const res = await fetch('/api/diagnostics', {method: 'POST'});
+      const data = await res.json();
+      document.getElementById('diag-box').textContent = JSON.stringify(data, null, 2);
+    }
+  </script>
+</body>
+</html>
